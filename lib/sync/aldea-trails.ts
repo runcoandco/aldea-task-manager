@@ -1,7 +1,7 @@
 /**
  * ALDEA Task Manager and Notion Trail sync.
- * Version: v2026.10.09-01
- * Last Updated: 2026-10-09 Europe/Lisbon
+ * Version: v2026.12.28-01
+ * Last Updated: 2026-12-28 17:47 Europe/Lisbon
  *
  * What this script does:
  * 1. Syncs assigned Sheet tasks into Notion.
@@ -77,6 +77,7 @@ type StretchResolution = {
 };
 
 const ALDEA_PROJECT_NAME = "ALDEA";
+const NOTION_AREA_PROPERTY = "ALDEA Area";
 const NOTION_SYNC_PROPERTY = "ALDEA Sync";
 const NOTION_SYNC_ERROR_PROPERTY = "ALDEA Sync Error";
 const NOTION_SYNC_READY = "Ready";
@@ -242,6 +243,7 @@ function buildChildren(task: Task) {
 
 function trailProperties(input: {
   title: string;
+  area: string | null;
   dueDate: string | null;
   priority: string | null;
   difficultyLevel?: string;
@@ -260,6 +262,7 @@ function trailProperties(input: {
         }
       ]
     },
+    ...(input.area ? { [NOTION_AREA_PROPERTY]: { select: { name: input.area } } } : {}),
     "Due Date": input.dueDate ? { date: { start: input.dueDate } } : { date: null },
     "Priority Level": input.priority ? { select: { name: input.priority } } : undefined,
     "Difficulty Level": input.difficultyLevel ? { select: { name: input.difficultyLevel } } : undefined,
@@ -426,7 +429,7 @@ async function runNotionOriginSync(input: {
         continue;
       }
 
-      const area = extractSelect(trail, "ALDEA Area");
+      const area = extractSelect(trail, NOTION_AREA_PROPERTY);
       const dueDate = extractDate(trail, "Due Date");
 
       if (!SETUP.areas.some((validArea) => validArea === area)) {
@@ -521,6 +524,8 @@ async function runInboundSync(input: {
 
   for (const task of input.eligibleTasks) {
     const title = buildTrailTitle(task);
+    const sheetArea = task.area.trim();
+    const mappedArea = SETUP.areas.includes(sheetArea) ? sheetArea : null;
     const dueDate = formatNotionDate(task.dueDate);
     const priority = priorityToNotion(task.priority);
     const difficultyLevel = "3";
@@ -537,6 +542,10 @@ async function runInboundSync(input: {
         input.log.push(buildLogMessage(task.taskId, `has unmapped priority "${task.priority}"; skipping priority update`));
       }
 
+      if (sheetArea && !mappedArea) {
+        input.log.push(buildLogMessage(task.taskId, `has unmapped area "${sheetArea}"; skipping area update`));
+      }
+
       if (matches.length === 0) {
         await createPage({
           parent: {
@@ -544,6 +553,7 @@ async function runInboundSync(input: {
           },
           properties: trailProperties({
             title,
+            area: mappedArea,
             dueDate,
             priority,
             difficultyLevel,
@@ -561,6 +571,7 @@ async function runInboundSync(input: {
       const existing = matches[0];
       const updates: Record<string, unknown> = {};
       const existingTitle = extractTitle(existing, "Task");
+      const existingArea = extractSelect(existing, NOTION_AREA_PROPERTY);
       const existingDueDate = extractDate(existing, "Due Date");
       const existingPriority = extractSelect(existing, "Priority Level");
       const existingDifficultyLevel = extractSelect(existing, "Difficulty Level");
@@ -577,6 +588,10 @@ async function runInboundSync(input: {
             }
           ]
         };
+      }
+
+      if (!task.createdBy.startsWith("notion:") && mappedArea && mappedArea !== existingArea) {
+        updates[NOTION_AREA_PROPERTY] = { select: { name: mappedArea } };
       }
 
       if ((dueDate || "") !== existingDueDate) {
